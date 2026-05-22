@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>VPS 剩余价值计算器</title>
+    <link rel="stylesheet" href="/styles.css?v=20260522-8">
+  </head>
+  <body>
+    <main class="shell">
+      <section class="intro">
+        <div>
+          <p>VPS Value Calculator</p>
+          <h1>VPS 剩余价值计算器</h1>
+        </div>
+        <div class="mascot-scene" aria-hidden="true">
+          <div class="leaf leaf-a"></div>
+          <div class="leaf leaf-b"></div>
+          <div class="mascot">
+            <span class="ear left"></span>
+            <span class="ear right"></span>
+            <span class="face"></span>
+            <span class="eye left"></span>
+            <span class="eye right"></span>
+            <span class="nose"></span>
+            <span class="body"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="workspace" aria-label="VPS 剩余价值计算器">
+        <form class="panel form-panel" id="calculator-form">
+          <div class="panel-header">
+            <h2>基本信息</h2>
+            <span id="rate-status">汇率未加载</span>
+          </div>
+
+          <div class="field-grid">
+            <label>
+              <span>续费金额 *</span>
+              <input name="renewAmount" type="number" min="0" step="0.01" placeholder="例如 49.99" required>
+            </label>
+
+            <label>
+              <span>货币 *</span>
+              <select name="currency" id="currency-select" required></select>
+            </label>
+
+            <label>
+              <span>汇率 <em id="rate-hint">1 USD = 待加载 CNY</em></span>
+              <input name="manualRate" id="manual-rate" type="number" min="0" step="0.0001" placeholder="">
+            </label>
+
+            <label>
+              <span>付款周期 *</span>
+              <select name="billingPeriod" id="period-select" required></select>
+            </label>
+
+            <label>
+              <span>到期时间 *</span>
+              <input name="expiryDate" type="date" required>
+            </label>
+
+            <label>
+              <span>交易日期 *</span>
+              <input name="tradeDate" type="date" required>
+            </label>
+
+            <label>
+              <span>售价（人民币）</span>
+              <input name="salePrice" type="number" min="0" step="0.01" placeholder="可选">
+            </label>
+          </div>
+
+          <h2 class="section-title">配置信息</h2>
+          <div class="field-grid">
+            <label>
+              <span>VPS 商家</span>
+              <input name="vendor" maxlength="40" placeholder="例如 BandwagonHost">
+            </label>
+            <label>
+              <span>产品名称</span>
+              <input name="product" maxlength="60" placeholder="例如 KVM VPS">
+            </label>
+            <label>
+              <span>产品特色</span>
+              <input name="feature" maxlength="20" placeholder="最多 20 字">
+            </label>
+            <label>
+              <span>CPU</span>
+              <input name="cpu" maxlength="30" placeholder="例如 2 vCPU">
+            </label>
+            <label>
+              <span>内存</span>
+              <input name="memory" maxlength="30" placeholder="例如 2 GB">
+            </label>
+            <label>
+              <span>存储</span>
+              <input name="storage" maxlength="30" placeholder="例如 40 GB SSD">
+            </label>
+            <label>
+              <span>带宽</span>
+              <input name="bandwidth" maxlength="30" placeholder="例如 1 Gbps">
+            </label>
+            <label>
+              <span>流量限制</span>
+              <input name="traffic" maxlength="30" placeholder="例如 2 TB/月">
+            </label>
+            <label>
+              <span>机房位置</span>
+              <input name="location" maxlength="40" placeholder="例如 Tokyo">
+            </label>
+          </div>
+
+          <div class="actions">
+            <button class="primary" type="submit">计算</button>
+            <button type="reset">重置</button>
+          </div>
+        </form>
+
+        <aside class="panel result-panel">
+          <div class="panel-header">
+            <h2>计算结果</h2>
+            <span id="calculation-status">等待输入</span>
+          </div>
+
+          <div class="result-card" id="result-card">
+            <div class="result-topline">
+              <span id="result-product">未填写产品</span>
+              <strong id="result-feature">剩余价值</strong>
+            </div>
+            <div class="value" id="remaining-value">¥0.00</div>
+            <dl class="metrics">
+              <div>
+                <dt>续费折合</dt>
+                <dd id="renew-cny">¥0.00</dd>
+              </div>
+              <div>
+                <dt>剩余天数</dt>
+                <dd id="remaining-days">0 / 0 天</dd>
+              </div>
+              <div>
+                <dt>售价</dt>
+                <dd id="sale-price">-</dd>
+              </div>
+              <div>
+                <dt>溢价</dt>
+                <dd id="premium">-</dd>
+              </div>
+            </dl>
+            <dl class="details" id="result-details"></dl>
+          </div>
+
+          <div class="actions export-actions">
+            <button type="button" id="copy-markdown">复制 Markdown</button>
+            <button type="button" id="download-image">下载图片</button>
+          </div>
+
+          <label class="markdown-box">
+            <span>Markdown 格式</span>
+            <textarea id="markdown-output" readonly placeholder="计算后生成 Markdown"></textarea>
+          </label>
+        </aside>
+      </section>
+    </main>
+
+    <footer class="site-footer">Powered by Astro-y</footer>
+
+    <script type="module" src="/app.js?v=20260522-10"></script>
+  </body>
+</html>
