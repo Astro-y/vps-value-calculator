@@ -37,7 +37,9 @@ init();
 
 async function init() {
   hydrateOptions();
+  initCustomSelects();
   hydrateDefaultDates();
+  initDatePickers();
   bindEvents();
   await loadRates();
 }
@@ -109,6 +111,7 @@ function bindEvents() {
       calculationStatus.textContent = "等待输入";
       calculationStatus.className = "";
       syncManualRateField();
+      syncCustomSelects();
       renderEmptyResult();
     });
   });
@@ -120,6 +123,400 @@ function bindEvents() {
 
   document.querySelector("#copy-markdown").addEventListener("click", copyMarkdown);
   document.querySelector("#download-image").addEventListener("click", downloadImage);
+}
+
+const customSelectState = {
+  select: null,
+  dropdown: null
+};
+
+function initCustomSelects() {
+  document.querySelectorAll("select").forEach((select) => {
+    const label = select.closest("label");
+    if (!label || label.querySelector(".custom-select")) return;
+
+    select.classList.add("native-select");
+
+    const control = document.createElement("button");
+    control.type = "button";
+    control.className = "custom-select";
+    control.setAttribute("aria-haspopup", "listbox");
+    control.setAttribute("aria-expanded", "false");
+    control.innerHTML = `<span></span><i aria-hidden="true"></i>`;
+    select.insertAdjacentElement("afterend", control);
+
+    control.addEventListener("click", () => toggleCustomSelect(select));
+    control.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggleCustomSelect(select);
+      }
+
+      if (event.key === "Escape") {
+        closeCustomSelect();
+      }
+    });
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    if (!customSelectState.dropdown || !customSelectState.select) return;
+    const control = getCustomSelectControl(customSelectState.select);
+    if (customSelectState.dropdown.contains(event.target) || control?.contains(event.target)) return;
+    closeCustomSelect();
+  });
+
+  window.addEventListener("resize", positionCustomSelect);
+  window.addEventListener("scroll", positionCustomSelect, true);
+  syncCustomSelects();
+}
+
+function toggleCustomSelect(select) {
+  if (customSelectState.select === select && customSelectState.dropdown) {
+    closeCustomSelect();
+    return;
+  }
+
+  openCustomSelect(select);
+}
+
+function openCustomSelect(select) {
+  closeDatePicker();
+  closeCustomSelect();
+
+  const control = getCustomSelectControl(select);
+  if (!control) return;
+
+  customSelectState.select = select;
+  control.classList.add("is-open");
+  control.setAttribute("aria-expanded", "true");
+
+  const dropdown = document.createElement("div");
+  dropdown.className = "custom-select-dropdown";
+  dropdown.setAttribute("role", "listbox");
+  dropdown.addEventListener("click", handleCustomSelectClick);
+  customSelectState.dropdown = dropdown;
+  document.body.appendChild(dropdown);
+
+  renderCustomSelectOptions();
+  positionCustomSelect();
+}
+
+function closeCustomSelect() {
+  if (customSelectState.select) {
+    const control = getCustomSelectControl(customSelectState.select);
+    control?.classList.remove("is-open");
+    control?.setAttribute("aria-expanded", "false");
+  }
+
+  if (customSelectState.dropdown) {
+    customSelectState.dropdown.remove();
+  }
+
+  customSelectState.select = null;
+  customSelectState.dropdown = null;
+}
+
+function handleCustomSelectClick(event) {
+  const option = event.target.closest("button[data-value]");
+  if (!option || !customSelectState.select) return;
+
+  customSelectState.select.value = option.dataset.value;
+  customSelectState.select.dispatchEvent(new Event("change", { bubbles: true }));
+  syncCustomSelects();
+  closeCustomSelect();
+}
+
+function renderCustomSelectOptions() {
+  const { select, dropdown } = customSelectState;
+  if (!select || !dropdown) return;
+
+  dropdown.innerHTML = Array.from(select.options)
+    .map((option) => {
+      const selected = option.value === select.value;
+      return `
+        <button type="button" class="custom-select-option${selected ? " is-selected" : ""}" data-value="${escapeHtml(option.value)}" role="option" aria-selected="${selected}">
+          <span>${escapeHtml(option.textContent)}</span>
+        </button>
+      `;
+    })
+    .join("");
+}
+
+function syncCustomSelects() {
+  document.querySelectorAll("select.native-select").forEach((select) => {
+    const control = getCustomSelectControl(select);
+    if (!control) return;
+
+    const selected = select.selectedOptions[0] || select.options[0];
+    const label = control.querySelector("span");
+    if (label) {
+      label.textContent = selected?.textContent || "";
+    }
+  });
+}
+
+function positionCustomSelect() {
+  const { select, dropdown } = customSelectState;
+  if (!select || !dropdown) return;
+
+  const control = getCustomSelectControl(select);
+  if (!control) return;
+
+  const rect = control.getBoundingClientRect();
+  const gap = 10;
+  const margin = 12;
+  const width = Math.min(Math.max(rect.width, 220), window.innerWidth - margin * 2);
+  let left = rect.left;
+  let top = rect.bottom + gap;
+
+  dropdown.style.width = `${width}px`;
+  if (left + width > window.innerWidth - margin) {
+    left = window.innerWidth - width - margin;
+  }
+
+  if (left < margin) {
+    left = margin;
+  }
+
+  const dropdownHeight = dropdown.offsetHeight;
+  if (top + dropdownHeight > window.innerHeight - margin && rect.top > dropdownHeight + gap + margin) {
+    top = rect.top - dropdownHeight - gap;
+  }
+
+  dropdown.style.left = `${left}px`;
+  dropdown.style.top = `${top}px`;
+}
+
+function getCustomSelectControl(select) {
+  return select.nextElementSibling?.classList.contains("custom-select")
+    ? select.nextElementSibling
+    : null;
+}
+
+const datePickerState = {
+  input: null,
+  popover: null,
+  viewDate: null
+};
+
+function initDatePickers() {
+  document.querySelectorAll('input[type="date"]').forEach((input) => {
+    input.autocomplete = "off";
+    input.min = "1000-01-01";
+    input.max = "9999-12-31";
+    if (isFourDigitDateValue(input.value)) {
+      input.dataset.lastValidDate = input.value;
+    }
+    input.setAttribute("aria-haspopup", "dialog");
+
+    input.addEventListener("input", () => enforceFourDigitDate(input));
+    input.addEventListener("change", () => enforceFourDigitDate(input));
+    input.addEventListener("pointerdown", (event) => {
+      if (!isDateIconPointerEvent(input, event)) return;
+      event.preventDefault();
+      input.focus();
+      openDatePicker(input);
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        openDatePicker(input);
+      }
+
+      if (event.key === "Escape") {
+        closeDatePicker();
+      }
+    });
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    if (!datePickerState.popover || !datePickerState.input) return;
+    if (datePickerState.popover.contains(event.target) || datePickerState.input.contains(event.target)) return;
+    closeDatePicker();
+  });
+
+  window.addEventListener("resize", positionDatePicker);
+  window.addEventListener("scroll", positionDatePicker, true);
+}
+
+function isDateIconPointerEvent(input, event) {
+  const label = input.closest("label");
+  const rect = (label || input).getBoundingClientRect();
+  return event.clientX >= rect.right - 58 && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+}
+
+function openDatePicker(input) {
+  if (datePickerState.input === input && datePickerState.popover) {
+    positionDatePicker();
+    return;
+  }
+
+  closeCustomSelect();
+  closeDatePicker();
+
+  const selectedDate = parseInputDate(input.value) || new Date();
+  datePickerState.input = input;
+  datePickerState.viewDate = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+  input.classList.add("is-date-picker-open");
+
+  const popover = document.createElement("div");
+  popover.className = "date-picker-popover";
+  popover.setAttribute("role", "dialog");
+  popover.setAttribute("aria-modal", "false");
+  popover.addEventListener("click", handleDatePickerClick);
+  datePickerState.popover = popover;
+  document.body.appendChild(popover);
+
+  renderDatePicker();
+  positionDatePicker();
+}
+
+function closeDatePicker() {
+  if (datePickerState.input) {
+    datePickerState.input.classList.remove("is-date-picker-open");
+  }
+
+  if (datePickerState.popover) {
+    datePickerState.popover.remove();
+  }
+
+  datePickerState.input = null;
+  datePickerState.popover = null;
+  datePickerState.viewDate = null;
+}
+
+function handleDatePickerClick(event) {
+  const button = event.target.closest("button");
+  if (!button) return;
+
+  const action = button.dataset.action;
+  if (action === "prev") {
+    datePickerState.viewDate.setMonth(datePickerState.viewDate.getMonth() - 1);
+    renderDatePicker();
+    positionDatePicker();
+    return;
+  }
+
+  if (action === "next") {
+    datePickerState.viewDate.setMonth(datePickerState.viewDate.getMonth() + 1);
+    renderDatePicker();
+    positionDatePicker();
+    return;
+  }
+
+  if (action === "today") {
+    selectDateValue(toInputDate(new Date()));
+    return;
+  }
+
+  if (button.dataset.date) {
+    selectDateValue(button.dataset.date);
+  }
+}
+
+function selectDateValue(value) {
+  if (!datePickerState.input) return;
+  datePickerState.input.value = value;
+  datePickerState.input.dataset.lastValidDate = value;
+  datePickerState.input.dispatchEvent(new Event("input", { bubbles: true }));
+  datePickerState.input.dispatchEvent(new Event("change", { bubbles: true }));
+  closeDatePicker();
+}
+
+function enforceFourDigitDate(input) {
+  if (!input.value) return;
+
+  if (isFourDigitDateValue(input.value)) {
+    input.dataset.lastValidDate = input.value;
+    return;
+  }
+
+  input.value = input.dataset.lastValidDate || "";
+}
+
+function isFourDigitDateValue(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(value || ""));
+}
+
+function renderDatePicker() {
+  const { input, popover, viewDate } = datePickerState;
+  if (!input || !popover || !viewDate) return;
+
+  const selectedValue = input.value;
+  const todayValue = toInputDate(new Date());
+  const year = viewDate.getFullYear();
+  const month = viewDate.getMonth();
+  const firstDay = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const previousMonthDays = new Date(year, month, 0).getDate();
+  const weekdayLabels = ["S", "M", "T", "W", "T", "F", "S"];
+
+  const dayButtons = [];
+  for (let cell = 0; cell < 42; cell += 1) {
+    const offset = cell - firstDay + 1;
+    const date = new Date(year, month, offset);
+    const dateValue = toInputDate(date);
+    const isOutside = offset < 1 || offset > daysInMonth;
+    const displayDay = isOutside
+      ? offset < 1
+        ? previousMonthDays + offset
+        : offset - daysInMonth
+      : offset;
+    const classes = [
+      "date-picker-day",
+      isOutside ? "is-outside" : "",
+      dateValue === selectedValue ? "is-selected" : "",
+      dateValue === todayValue ? "is-today" : ""
+    ].filter(Boolean).join(" ");
+
+    dayButtons.push(`<button type="button" class="${classes}" data-date="${dateValue}" aria-label="${dateValue}">${displayDay}</button>`);
+  }
+
+  popover.innerHTML = `
+    <div class="date-picker-header">
+      <button type="button" class="date-picker-nav" data-action="prev" aria-label="Previous month">&lt;</button>
+      <strong>${year}.${String(month + 1).padStart(2, "0")}</strong>
+      <button type="button" class="date-picker-nav" data-action="next" aria-label="Next month">&gt;</button>
+    </div>
+    <div class="date-picker-weekdays">
+      ${weekdayLabels.map((label) => `<span>${label}</span>`).join("")}
+    </div>
+    <div class="date-picker-grid">
+      ${dayButtons.join("")}
+    </div>
+    <div class="date-picker-footer">
+      <button type="button" data-action="today">Today</button>
+    </div>
+  `;
+}
+
+function positionDatePicker() {
+  const { input, popover } = datePickerState;
+  if (!input || !popover) return;
+
+  const rect = input.getBoundingClientRect();
+  const gap = 10;
+  const margin = 12;
+  const popoverWidth = Math.min(326, window.innerWidth - margin * 2);
+  let left = rect.left;
+  let top = rect.bottom + gap;
+
+  popover.style.width = `${popoverWidth}px`;
+  if (left + popoverWidth > window.innerWidth - margin) {
+    left = window.innerWidth - popoverWidth - margin;
+  }
+
+  if (left < margin) {
+    left = margin;
+  }
+
+  const popoverHeight = popover.offsetHeight;
+  if (top + popoverHeight > window.innerHeight - margin && rect.top > popoverHeight + gap + margin) {
+    top = rect.top - popoverHeight - gap;
+  }
+
+  popover.style.left = `${left}px`;
+  popover.style.top = `${top}px`;
 }
 
 async function loadRates() {
@@ -295,11 +692,14 @@ function renderResultCanvas(result, config) {
   const contentX = cardPad + contentPad;
   const contentMaxWidth = width - cardPad * 2 - contentPad * 2;
 
-  const details = [
+  const baseDetails = [
     ["交易日期", result.tradeDate],
     ["到期日期", result.expiryDate],
     ["付款周期", result.billingPeriodLabel],
-    ["续费价格", `${result.currency} ${result.renewAmount.toFixed(2)}`],
+    ["续费价格", `${result.currency} ${result.renewAmount.toFixed(2)}`]
+  ];
+
+  const configDetails = [
     ["商家", config.vendor],
     ["机房", config.location],
     ["CPU", config.cpu],
@@ -310,16 +710,17 @@ function renderResultCanvas(result, config) {
   ].filter(([, value]) => value);
 
   const hasSalePrice = result.salePrice != null && Number.isFinite(result.salePrice);
-  const hasDetails = details.length > 0;
-  const detailLayout = hasDetails ? layoutDetails(details, contentMaxWidth - 140) : { rows: [], height: 0 };
+  const hasConfigDetails = configDetails.length > 0;
+  const baseLayout = layoutInfoGrid(baseDetails, contentMaxWidth);
+  const configLayout = hasConfigDetails ? layoutInfoGrid(configDetails, contentMaxWidth) : { items: [], height: 0 };
   const headerHeight = 56;
   const headerGap = 28;
   const headlineHeight = hasSalePrice ? 200 : 170;
   const metricsHeight = 180;
-  const detailsSection = hasDetails ? 36 + 16 + 28 + 16 + detailLayout.height : 0;
-  const cardBottomPad = 48;
+  const detailsSection = 30 + 54 + baseLayout.height + (hasConfigDetails ? 34 + 54 + configLayout.height : 0);
+  const cardBottomPad = hasConfigDetails ? 50 : 44;
   const cardInnerHeight = 28 + headerHeight + headerGap + headlineHeight + metricsHeight + detailsSection + cardBottomPad;
-  const height = Math.max(680, cardInnerHeight + cardPad * 2);
+  const height = Math.max(hasConfigDetails ? 760 : 680, cardInnerHeight + cardPad * 2);
 
   const canvas = document.createElement("canvas");
   canvas.width = width * scale;
@@ -372,11 +773,16 @@ function renderResultCanvas(result, config) {
   ];
   drawMetrics(ctx, metricRows, contentX, metricsY, contentMaxWidth);
 
-  if (hasDetails) {
-    const dividerY = metricsY + 178;
-    drawTriangleDivider(ctx, contentX, dividerY, contentMaxWidth);
-    drawSectionTitle(ctx, contentX, dividerY + 38, "配置明细");
-    drawDetails(ctx, detailLayout.rows, contentX, dividerY + 78, contentMaxWidth);
+  const dividerY = metricsY + 178;
+  drawTriangleDivider(ctx, contentX, dividerY, contentMaxWidth);
+  drawSectionTitle(ctx, contentX, dividerY + 38, "基本信息");
+  drawInfoGrid(ctx, baseLayout.items, contentX, dividerY + 62, contentMaxWidth);
+
+  if (hasConfigDetails) {
+    const configY = dividerY + 62 + baseLayout.height + 34;
+    drawTriangleDivider(ctx, contentX, configY, contentMaxWidth);
+    drawSectionTitle(ctx, contentX, configY + 38, "配置信息");
+    drawInfoGrid(ctx, configLayout.items, contentX, configY + 62, contentMaxWidth);
   }
   return canvas;
 }
@@ -592,6 +998,81 @@ function drawMetricCard(ctx, x, y, w, h, label, value) {
   ctx.restore();
 }
 
+function drawInfoGrid(ctx, items, x, y, totalWidth) {
+  ctx.save();
+  items.forEach((item) => {
+    drawInfoTile(ctx, x + item.x, y + item.y, item.width, item.height, item.label, item.lines);
+  });
+  ctx.restore();
+}
+
+function drawInfoTile(ctx, x, y, w, h, label, lines) {
+  ctx.save();
+  drawRoundedPath(ctx, x, y, w, h, 18);
+  ctx.fillStyle = "#fffaf0";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(121, 79, 39, 0.12)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = CANVAS_PALETTE.accent;
+  ctx.beginPath();
+  ctx.arc(x + 18, y + 22, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = CANVAS_PALETTE.textSoft;
+  ctx.font = `800 14px ${CANVAS_FONT}`;
+  ctx.fillText(label, x + 32, y + 27);
+
+  ctx.fillStyle = CANVAS_PALETTE.text;
+  ctx.font = `900 20px ${CANVAS_FONT}`;
+  lines.forEach((line, index) => {
+    ctx.fillText(line, x + 18, y + 58 + index * 24);
+  });
+  ctx.restore();
+}
+
+function layoutInfoGrid(rows, totalWidth) {
+  const scratch = document.createElement("canvas").getContext("2d");
+  scratch.font = `900 20px ${CANVAS_FONT}`;
+  const gap = 14;
+  const columns = 2;
+  const colWidth = (totalWidth - gap) / columns;
+  const rowGap = 14;
+  const items = rows.map(([label, value], index) => {
+    const lines = measureWrappedLines(scratch, String(value || "-"), colWidth - 36, 2);
+    const height = Math.max(78, 54 + lines.length * 24);
+    return {
+      label,
+      lines,
+      width: colWidth,
+      height,
+      col: index % columns,
+      row: Math.floor(index / columns)
+    };
+  });
+
+  const rowHeights = [];
+  items.forEach((item) => {
+    rowHeights[item.row] = Math.max(rowHeights[item.row] || 0, item.height);
+  });
+
+  const rowOffsets = [];
+  rowHeights.reduce((offset, height, index) => {
+    rowOffsets[index] = offset;
+    return offset + height + rowGap;
+  }, 0);
+
+  items.forEach((item) => {
+    item.x = item.col * (colWidth + gap);
+    item.y = rowOffsets[item.row];
+    item.height = rowHeights[item.row];
+  });
+
+  const height = rowHeights.reduce((sum, rowHeight) => sum + rowHeight, 0) + Math.max(0, rowHeights.length - 1) * rowGap;
+  return { items, height };
+}
+
 function drawDetails(ctx, rows, x, y, totalWidth) {
   ctx.save();
   ctx.font = `600 18px ${CANVAS_FONT}`;
@@ -709,7 +1190,7 @@ function drawCanvasMascotPill(ctx, x, y, label) {
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  drawBearFace(ctx, x + 26, y + h / 2, 14);
+  drawBearFace(ctx, x + 26, y + h / 2 + 1, 15);
 
   ctx.fillStyle = CANVAS_PALETTE.text;
   ctx.font = `900 15px ${CANVAS_FONT}`;
@@ -721,57 +1202,95 @@ function drawCanvasMascotPill(ctx, x, y, label) {
 
 function drawBearFace(ctx, cx, cy, r) {
   ctx.save();
-  const earOuter = "#8b5a3c";
-  const earInner = "#f4a8b8";
-  const faceColor = "#a06a3c";
-  const snoutColor = "#f4e0c2";
-  const eyeIris = "#1a3d6e";
-  const inkColor = "#1a1a1a";
+  const earOuter = "#7b5237";
+  const earInner = "#f3a9a3";
+  const faceTop = "#b8794c";
+  const faceBottom = "#925f3d";
+  const snoutColor = "#f6dfbf";
+  const cheekColor = "#ee9f9a";
+  const eyeIris = "#194f7c";
+  const inkColor = "#2f2119";
+  const outline = "#6c452d";
+
+  ctx.shadowColor = "rgba(121, 79, 39, 0.16)";
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 1.5;
+
+  ctx.fillStyle = outline;
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.64, cy - r * 0.63, r * 0.47, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.64, cy - r * 0.63, r * 0.47, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.fillStyle = earOuter;
   ctx.beginPath();
-  ctx.arc(cx - r * 0.62, cy - r * 0.62, r * 0.42, 0, Math.PI * 2);
-  ctx.arc(cx + r * 0.62, cy - r * 0.62, r * 0.42, 0, Math.PI * 2);
+  ctx.arc(cx - r * 0.64, cy - r * 0.63, r * 0.39, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.64, cy - r * 0.63, r * 0.39, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = earInner;
   ctx.beginPath();
-  ctx.arc(cx - r * 0.62, cy - r * 0.55, r * 0.22, 0, Math.PI * 2);
-  ctx.arc(cx + r * 0.62, cy - r * 0.55, r * 0.22, 0, Math.PI * 2);
+  ctx.arc(cx - r * 0.64, cy - r * 0.61, r * 0.18, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.64, cy - r * 0.61, r * 0.18, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = faceColor;
+  const faceGradient = ctx.createLinearGradient(cx, cy - r, cx, cy + r);
+  faceGradient.addColorStop(0, faceTop);
+  faceGradient.addColorStop(1, faceBottom);
+  ctx.fillStyle = outline;
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.92, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, r * 0.98, r * 0.94, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = faceGradient;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, r * 0.86, r * 0.82, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = snoutColor;
   ctx.beginPath();
-  ctx.ellipse(cx, cy + r * 0.22, r * 0.52, r * 0.38, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + r * 0.26, r * 0.5, r * 0.34, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = 0.72;
+  ctx.fillStyle = cheekColor;
+  ctx.beginPath();
+  ctx.ellipse(cx - r * 0.55, cy + r * 0.2, r * 0.18, r * 0.12, -0.18, 0, Math.PI * 2);
+  ctx.ellipse(cx + r * 0.55, cy + r * 0.2, r * 0.18, r * 0.12, 0.18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.31, cy - r * 0.14, r * 0.2, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.31, cy - r * 0.14, r * 0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = eyeIris;
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.29, cy - r * 0.1, r * 0.105, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.33, cy - r * 0.1, r * 0.105, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = "#ffffff";
   ctx.beginPath();
-  ctx.arc(cx - r * 0.32, cy - r * 0.12, r * 0.2, 0, Math.PI * 2);
-  ctx.arc(cx + r * 0.32, cy - r * 0.12, r * 0.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = eyeIris;
-  ctx.beginPath();
-  ctx.arc(cx - r * 0.3, cy - r * 0.08, r * 0.1, 0, Math.PI * 2);
-  ctx.arc(cx + r * 0.34, cy - r * 0.08, r * 0.1, 0, Math.PI * 2);
+  ctx.arc(cx - r * 0.33, cy - r * 0.15, r * 0.035, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.29, cy - r * 0.15, r * 0.035, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = inkColor;
   ctx.beginPath();
-  ctx.ellipse(cx, cy + r * 0.12, r * 0.16, r * 0.13, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + r * 0.12, r * 0.15, r * 0.11, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.strokeStyle = inkColor;
-  ctx.lineWidth = Math.max(0.8, r * 0.06);
+  ctx.lineWidth = Math.max(0.9, r * 0.065);
   ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.moveTo(cx - r * 0.16, cy + r * 0.38);
-  ctx.quadraticCurveTo(cx, cy + r * 0.5, cx + r * 0.16, cy + r * 0.38);
+  ctx.moveTo(cx, cy + r * 0.23);
+  ctx.lineTo(cx, cy + r * 0.31);
+  ctx.moveTo(cx - r * 0.18, cy + r * 0.36);
+  ctx.quadraticCurveTo(cx, cy + r * 0.49, cx + r * 0.18, cy + r * 0.36);
   ctx.stroke();
 
   ctx.restore();
@@ -810,6 +1329,12 @@ function toInputDate(date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function parseInputDate(value) {
+  const [year, month, day] = String(value || "").split("-").map(Number);
+  if (!year || !month || !day) return null;
+  return new Date(year, month - 1, day);
 }
 
 function escapeHtml(value) {
